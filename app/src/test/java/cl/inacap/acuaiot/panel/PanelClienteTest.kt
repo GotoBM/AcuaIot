@@ -442,6 +442,40 @@ class PanelClienteTest {
         assertEquals(1, b.eventos.count { it == EventoPanel.EnlacePerdido })
     }
 
+    // ------------------------------------------------ corte con reconexión automática (corrección EVA2)
+
+    @Test
+    fun `enlaceInterrumpido avisa y cancela, pero el Panel sigue abierto`() {
+        val b = BancoPanel()
+        b.recibir(data(1))
+        val res = mutableListOf<ResultadoComando>()
+        b.panel.enviarComando(Comandos.UON, 80) { res += it }
+        b.panel.enviarComando(Comandos.UOFF, 60) { res += it }
+
+        b.panel.enlaceInterrumpido()
+        assertFalse(b.panel.estado().enlaceOk)
+        assertEquals(1, b.eventos.count { it == EventoPanel.EnlacePerdido })
+        assertEquals(listOf(ResultadoComando.SinRespuesta, ResultadoComando.Cancelado), res)
+
+        val enviadas = b.enviadas.size
+        b.avanzar(2_000)
+        assertTrue(b.enviadas.size > enviadas)        // sigue enviando latidos
+    }
+
+    @Test
+    fun `tras enlaceInterrumpido el enlace se restablece solo con el siguiente DATA`() {
+        val b = BancoPanel()
+        b.recibir(data(1))
+        b.panel.enlaceInterrumpido()
+        b.recibir(data(2))
+        assertTrue(b.panel.estado().enlaceOk)
+        assertEquals(2, b.eventos.count { it == EventoPanel.EnlaceEstablecido })
+
+        val res = mutableListOf<ResultadoComando>()
+        b.panel.enviarComando(Comandos.AUTO, 1) { res += it }
+        assertTrue(b.enviadas.last().contains("CMD"))
+    }
+
     @Test
     fun `despues de enlaceCaido el Panel no envia nada mas`() {
         val b = BancoPanel()

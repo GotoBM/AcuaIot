@@ -167,6 +167,28 @@ class PanelCliente(
      * El transporte se cayó (p. ej. Bluetooth desconectado): se cancelan los comandos y el enlace
      * se declara perdido de inmediato, sin esperar los 20 s sin DATA.
      */
+    /**
+     * El transporte se cortó, pero el enlace va a reintentar solo: el Panel NO se cierra.
+     * El comando en vuelo queda sin respuesta (el Nodo pudo aplicarlo) y los que esperaban se cancelan:
+     * no se aplican órdenes viejas al reconectar. Al llegar el próximo DATA, el enlace se restablece solo.
+     */
+    @Synchronized
+    fun enlaceInterrumpido() {
+        if (cerrado) return
+        val v = enVuelo
+        enVuelo = null
+        val esperando = cola.toList()
+        cola.clear()
+        if (v != null) {
+            terminar(v.pendiente.nombre, v.pendiente.valor, v.seq, ResultadoComando.SinRespuesta, v.pendiente.alTerminar)
+        }
+        for (p in esperando) terminar(p.nombre, p.valor, null, ResultadoComando.Cancelado, p.alTerminar)
+        if (enlaceOk) {
+            enlaceOk = false
+            alEvento(EventoPanel.EnlacePerdido)
+        }
+    }
+
     @Synchronized
     fun enlaceCaido() {
         if (cerrado) return

@@ -6,8 +6,10 @@ import java.io.IOException
 /**
  * Enlace cifrado sobre una conexión real (Bluetooth o TCP). Una línea de texto por mensaje.
  *
- *  - Servidor ([reintentar] = true): espera una conexión, la atiende y, si se corta, vuelve a esperar.
- *  - Cliente ([reintentar] = false): se conecta una vez; si se corta, termina.
+ *  - Servidor ([esCliente] = false): espera una conexión, la atiende y, si se corta, vuelve a esperar.
+ *  - Cliente ([esCliente] = true): se conecta. Con [reintentar] = true, si no puede conectarse o la
+ *    conexión se corta, reintenta solo con espera creciente: [pausaReintentoMs], el doble, … hasta
+ *    [pausaMaxMs] (plan de contingencia). Con [reintentar] = false termina.
  *
  * Todo lo que entra se abre con [canal]; lo que no se puede abrir (código distinto, alterado,
  * basura) se descarta y se cuenta en [descartadas]. Los callbacks se invocan desde el hilo del enlace.
@@ -24,6 +26,10 @@ class EnlaceExterno(
     private val largoMaxLinea: Int = 512,
     /** Se invoca cuando llega una línea más larga que [largoMaxLinea] (el Nodo 1 responde E01). */
     private val alLineaLarga: () -> Unit = {},
+    /** Tope de la espera creciente entre reintentos. Igual a [pausaReintentoMs]: espera fija. */
+    private val pausaMaxMs: Long = pausaReintentoMs,
+    /** Cliente (se conecta) o servidor (espera). Por defecto, el servidor es el que reintenta. */
+    private val esCliente: Boolean = !reintentar,
 ) {
     @Volatile
     private var cerrado = false
@@ -79,8 +85,12 @@ class EnlaceExterno(
 
     private fun ciclo() {
         var ultimoError: String? = null
+        var espera = pausaReintentoMs
+        var anunciar = true
         while (!cerrado) {
-            informar(if (reintentar) EstadoEnlace.Esperando else EstadoEnlace.Conectando)
+            // En los reintentos del cliente el estado ya dice "Reconectando…": no se repite "Conectando…".
+            if (anunciar || !esCliente) informar(if (esCliente) EstadoEnlace.Conectando else EstadoEnlace.Esperando)
+            anunciar = false
             val c = try {
                 proveedor.obtener()
             } catch (e: Exception) {
@@ -90,10 +100,13 @@ class EnlaceExterno(
                     ultimoError = mensaje
                     informar(EstadoEnlace.Error(mensaje))
                 }
-                if (!reintentar || !dormir(pausaReintentoMs)) break
+                if (!reintentar || !reintentarTras(espera)) break
+                espera = minOf(espera * 2, pausaMaxMs)
                 continue
             }
             ultimoError = null
+            espera = pausaReintentoMs
+            anunciar = true
             if (cerrado) {
                 cerrarSilencioso(c)
                 break
@@ -106,7 +119,14 @@ class EnlaceExterno(
             if (cerrado) break
             informar(EstadoEnlace.Desconectado)
             if (!reintentar) break
+            if (esCliente && !reintentarTras(espera)) break
         }
+    }
+
+    /** Informa cuándo será el próximo intento y espera. false si se está cerrando. */
+    private fun reintentarTras(ms: Long): Boolean {
+        if (esCliente) informar(EstadoEnlace.Reintentando(ms))
+        return dormir(ms)
     }
 
     private fun atender(c: Conexion) {

@@ -27,8 +27,11 @@ private class ConexionTcp(private val socket: Socket) : Conexion {
     override fun cerrar() = socket.close()
 }
 
-private class ServidorTcp : ProveedorConexion {
-    private val servidor = ServerSocket(0)
+private class ServidorTcp(puerto: Int = 0) : ProveedorConexion {
+    private val servidor = ServerSocket().apply {
+        reuseAddress = true                      // para volver a escuchar en el mismo puerto
+        bind(java.net.InetSocketAddress("127.0.0.1", puerto))
+    }
     val puerto: Int get() = servidor.localPort
     override fun obtener(): Conexion = ConexionTcp(servidor.accept())
     override fun cerrar() = servidor.close()
@@ -191,6 +194,63 @@ class EnlaceExternoTest {
         } finally {
             panel2.enlace.cerrar()
             nodo.enlace.cerrar()
+        }
+    }
+
+    // ------------------------------------------------ reconexión automática del cliente (corrección EVA2)
+
+    private fun clienteQueReintenta(puerto: Int): Pair<EnlaceExterno, CopyOnWriteArrayList<EstadoEnlace>> {
+        val estados = CopyOnWriteArrayList<EstadoEnlace>()
+        val enlace = EnlaceExterno(
+            ClienteTcp(puerto), CanalCifrado.paraPanel(clave), reintentar = true,
+            alRecibir = {}, alEstado = { estados += it },
+            pausaReintentoMs = 20, pausaMaxMs = 80, esCliente = true,
+        )
+        return enlace to estados
+    }
+
+    @Test
+    fun `el cliente reintenta con espera creciente hasta el tope`() {
+        val libre = ServerSocket(0).use { it.localPort }
+        val (panel, estados) = clienteQueReintenta(libre)
+        try {
+            panel.iniciar()
+            assertTrue(esperar { estados.count { it is EstadoEnlace.Reintentando } >= 5 })
+            val esperas = estados.filterIsInstance<EstadoEnlace.Reintentando>().map { it.enMs }
+            assertEquals(listOf(20L, 40L, 80L, 80L, 80L), esperas.take(5))
+            assertEquals(1, estados.count { it == EstadoEnlace.Conectando })   // no se repite en cada intento
+            assertEquals(1, estados.count { it is EstadoEnlace.Error })        // el mismo error se informa una vez
+        } finally {
+            panel.cerrar()
+        }
+    }
+
+    @Test
+    fun `el cliente se reconecta solo cuando el Nodo vuelve`() {
+        val srv1 = ServidorTcp()
+        val nodo1 = Extremo(srv1, CanalCifrado.paraNodo(clave), reintentar = true)
+        val (panel, estados) = clienteQueReintenta(srv1.puerto)
+        val puerto = srv1.puerto
+        var srv2: ServidorTcp? = null
+        try {
+            nodo1.enlace.iniciar()
+            panel.iniciar()
+            assertTrue(esperar { estados.lastOrNull() == EstadoEnlace.Conectado })
+
+            nodo1.enlace.cerrar()                                            // el Nodo se apaga
+            assertTrue(esperar { EstadoEnlace.Desconectado in estados })
+            assertTrue(esperar { estados.lastOrNull() is EstadoEnlace.Reintentando })
+
+            srv2 = ServidorTcp(puerto)                                       // el Nodo vuelve
+            val nodo2 = Extremo(srv2, CanalCifrado.paraNodo(clave), reintentar = true)
+            nodo2.enlace.iniciar()
+            assertTrue(esperar { estados.lastOrNull() == EstadoEnlace.Conectado && nodo2.conectado() })
+            panel.enviar("\$HB,9*00")
+            assertTrue(esperar { "\$HB,9*00" in nodo2.recibidas })
+            nodo2.enlace.cerrar()
+        } finally {
+            panel.cerrar()
+            srv2?.cerrar()
         }
     }
 

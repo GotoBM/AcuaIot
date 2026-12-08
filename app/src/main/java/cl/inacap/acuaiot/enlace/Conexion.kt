@@ -38,6 +38,11 @@ sealed interface EstadoEnlace {
         override val texto = "Desconectado"
     }
 
+    /** Cliente con reintento: el próximo intento de conexión será en [enMs]. */
+    data class Reintentando(val enMs: Long) : EstadoEnlace {
+        override val texto = "Reconectando… (nuevo intento en ${(enMs + 999) / 1000} s)"
+    }
+
     data class Error(val mensaje: String) : EstadoEnlace {
         override val texto = "Error: $mensaje"
     }

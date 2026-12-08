@@ -454,16 +454,21 @@ object Sesion {
                 )
                 panelLocal.alEvento = { if (gen == generacion) alEventoPanel(it) }
                 panelCliente = panelLocal
+                // Contingencia (corrección EVA2): si el Bluetooth se corta, el Panel se reconecta solo,
+                // con espera creciente de 1 s a 30 s, sin que el usuario tenga que iniciar de nuevo.
                 val enlace = EnlaceExterno(
-                    BluetoothCliente(equipo!!, uuid), canal, reintentar = false,
+                    BluetoothCliente(equipo!!, uuid), canal, reintentar = true,
                     alRecibir = { if (gen == generacion) panelLocal.procesarLinea(it) },
                     alEstado = { e ->
                         alEstadoEnlace(e, gen)
                         // Si el transporte se cae, el Panel lo sabe de inmediato (sin esperar 20 s).
                         if (gen == generacion && (e is EstadoEnlace.Desconectado || e is EstadoEnlace.Error)) {
-                            panelLocal.enlaceCaido()
+                            panelLocal.enlaceInterrumpido()
                         }
                     },
+                    pausaReintentoMs = 1_000L,
+                    pausaMaxMs = 30_000L,
+                    esCliente = true,
                 )
                 externo = enlace
                 enlace.iniciar()
@@ -623,6 +628,8 @@ object Sesion {
             EstadoEnlace.Desconectado -> registrar(origenLocal, TipoRegistro.AVISO, "Bluetooth desconectado")
             is EstadoEnlace.Error -> registrar(origenLocal, TipoRegistro.ERROR, "Bluetooth: ${e.mensaje}")
             EstadoEnlace.Esperando, EstadoEnlace.Conectando -> registrar(origenLocal, TipoRegistro.INFO, e.texto)
+            // Solo se muestra en el estado del enlace: registrarlo en cada intento llenaría el historial.
+            is EstadoEnlace.Reintentando -> Unit
         }
     }
 
