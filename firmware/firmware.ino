@@ -27,7 +27,17 @@
 
 #include <WiFi.h>
 #include <WebServer.h>
+
+// HMAC-SHA256: el núcleo ESP32 4.x trae HMACBuilder (biblioteca Hash) y quitó las funciones
+// mbedtls_md_hmac_*; los núcleos 2.x y 3.x tienen mbedTLS con esas funciones. Se usa lo que exista.
+#if __has_include(<HMACBuilder.h>)
+#include <SHA2Builder.h>
+#include <HMACBuilder.h>
+#define HMAC_CON_BUILDER 1
+#else
 #include "mbedtls/md.h"
+#define HMAC_CON_BUILDER 0
+#endif
 
 // ---------------- Secretos ----------------
 // La clave real va en secretos.h (no se sube: está en .gitignore). Copia secretos.h.ejemplo.
@@ -129,6 +139,15 @@ bool parseEntero(const char* s, long &out) {
 // HMAC-SHA256 en hexadecimal (minúsculas), con la clave compartida.
 String hmacHex(const String &msg) {
   uint8_t out[32];
+#if HMAC_CON_BUILDER
+  SHA256Builder sha256;
+  HMACBuilder hmac(&sha256);
+  hmac.setKey(CLAVE_PLACA);
+  hmac.begin();
+  hmac.add((const uint8_t*)msg.c_str(), msg.length());
+  hmac.calculate();
+  hmac.getBytes(out);
+#else
   mbedtls_md_context_t ctx;
   mbedtls_md_init(&ctx);
   mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
@@ -136,6 +155,7 @@ String hmacHex(const String &msg) {
   mbedtls_md_hmac_update(&ctx, (const unsigned char*)msg.c_str(), msg.length());
   mbedtls_md_hmac_finish(&ctx, out);
   mbedtls_md_free(&ctx);
+#endif
   char hex[65];
   for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", out[i]);
   return String(hex);
