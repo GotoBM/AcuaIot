@@ -22,6 +22,12 @@ sealed interface ResultadoComando {
 
     /** El enlace se cerró antes de enviarlo (o mientras esperaba). */
     data object Cancelado : ResultadoComando
+
+    /**
+     * Esperó en la cola sin enlace más de [PanelHttp.CADUCIDAD_COMANDO_MS] y se descartó:
+     * una orden vieja no debe aplicarse cuando la situación del estanque ya cambió.
+     */
+    data object Caducado : ResultadoComando
 }
 
 /** Foto de lo que el Panel sabe en un instante. */

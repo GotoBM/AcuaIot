@@ -35,7 +35,7 @@ class PanelCliente(
      * y da la vuelta de 65535 a 0, y el primer latido sale al segundo y no de inmediato.
      */
     private val comoPlacas: Boolean = false,
-) {
+) : ClientePanel {
     companion object {
         const val T_ACK_MS = 2_000L
         /** Igual que el Nodo 2 del firmware: sin DATA por 20 s => enlace perdido. */
@@ -51,7 +51,7 @@ class PanelCliente(
     }
 
     /** Se invoca por cada [EventoPanel]. */
-    var alEvento: (EventoPanel) -> Unit = {}
+    override var alEvento: (EventoPanel) -> Unit = {}
 
     private class Pendiente(val nombre: String, val valor: Int, val alTerminar: (ResultadoComando) -> Unit)
     private class EnVuelo(val seq: Int, val pendiente: Pendiente, val tEnvio: Long)
@@ -82,7 +82,7 @@ class PanelCliente(
      * Lanza IllegalArgumentException si el nombre o el valor no se pueden representar en una trama.
      */
     @Synchronized
-    fun enviarComando(nombre: String, valor: Int, alTerminar: (ResultadoComando) -> Unit = {}) {
+    override fun enviarComando(nombre: String, valor: Int, alTerminar: (ResultadoComando) -> Unit) {
         Trama.Cmd(1, nombre, valor)   // solo valida nombre y valor
         if (cerrado) {
             terminar(nombre, valor, null, ResultadoComando.Cancelado, alTerminar)
@@ -98,13 +98,13 @@ class PanelCliente(
 
     /** Para el modo de pruebas: envía el texto tal cual (checksum malo, etc.). No espera ACK. */
     @Synchronized
-    fun enviarCrudo(linea: String) {
+    override fun enviarCrudo(linea: String) {
         if (!cerrado) enviarLinea(linea)
     }
 
     /** Para el modo de pruebas: envía el mismo comando dos veces seguidas (el segundo debe dar E04). */
     @Synchronized
-    fun enviarDuplicado(nombre: String, valor: Int) {
+    override fun enviarDuplicado(nombre: String, valor: Int) {
         if (cerrado) return
         val linea = Protocolo.codificar(Trama.Cmd(tomarSeq(), nombre, valor))
         enviarLinea(linea)
@@ -125,7 +125,7 @@ class PanelCliente(
     }
 
     @Synchronized
-    fun tick() {
+    override fun tick() {
         if (cerrado) return
         val ahora = reloj()
 
@@ -150,7 +150,7 @@ class PanelCliente(
 
     /** Cierra la sesión: el comando en vuelo queda sin respuesta y los que esperaban, cancelados. */
     @Synchronized
-    fun cerrar() {
+    override fun cerrar() {
         if (cerrado) return
         cerrado = true
         val v = enVuelo
@@ -178,7 +178,7 @@ class PanelCliente(
     }
 
     @Synchronized
-    fun estado(): EstadoPanel {
+    override fun estado(): EstadoPanel {
         val ahora = reloj()
         return EstadoPanel(
             data = ultimoData,

@@ -9,7 +9,10 @@ enum class CodigoError(val codigo: String, val descripcion: String) {
     E02("E02", "Comando desconocido"),
     E03("E03", "Valor fuera de rango"),
     E04("E04", "Número de secuencia repetido"),
-    E05("E05", "Marcha en seco: nivel demasiado bajo");
+    E05("E05", "Marcha en seco: nivel demasiado bajo"),
+
+    /** Solo con la placa ESP32 por Wi-Fi (EVA2): la firma HMAC del comando no coincide (HTTP 401). */
+    E06("E06", "Firma inválida: comando no autenticado");
 
     companion object {
         fun desdeTexto(texto: String): CodigoError? = entries.firstOrNull { it.codigo == texto }

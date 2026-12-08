@@ -40,7 +40,9 @@ import cl.inacap.acuaiot.enlace.equiposEmparejados
 import cl.inacap.acuaiot.enlace.etiquetaEquipo
 import cl.inacap.acuaiot.enlace.tienePermisoBluetooth
 import cl.inacap.acuaiot.protocolo.Perfil
+import cl.inacap.acuaiot.enlace.TransporteUrl
 import cl.inacap.acuaiot.seguridad.Cripto
+import cl.inacap.acuaiot.seguridad.Firma
 import cl.inacap.acuaiot.seguridad.Roles
 
 private const val TEXTO_SIN_PERMISO =
@@ -59,6 +61,10 @@ fun PantallaConexion(onListo: (String) -> Unit, onCerrarSesion: () -> Unit, onHi
     // El código es un secreto: no se guarda al rotar la pantalla (remember, no rememberSaveable).
     var codigo by remember { mutableStateOf("") }
     var mostrarCodigo by remember { mutableStateOf(false) }
+    var urlPlaca by rememberSaveable { mutableStateOf("http://192.168.4.1/") }
+    // La clave de la placa también es un secreto: no se guarda al rotar.
+    var clavePlaca by remember { mutableStateOf("") }
+    var mostrarClavePlaca by remember { mutableStateOf(false) }
     var elegido by remember { mutableStateOf<BluetoothDevice?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var permiso by remember { mutableStateOf(tienePermisoBluetooth(ctx)) }
@@ -80,6 +86,20 @@ fun PantallaConexion(onListo: (String) -> Unit, onCerrarSesion: () -> Unit, onHi
         if (medio == "simulacion") {
             Sesion.iniciarSimulacion(perfil)
             onListo(rol)
+            return
+        }
+        if (medio == "wifi") {
+            when {
+                !TransporteUrl.urlValida(urlPlaca) ->
+                    error = "Escribe la dirección como http://192.168.4.1/ (solo http://, IP o nombre y puerto opcional)."
+                !Firma.claveValida(clavePlaca) ->
+                    error = "La clave de la placa debe tener entre ${Firma.CLAVE_MIN} y 64 caracteres, sin espacios."
+                else -> {
+                    Sesion.iniciarWifi(urlPlaca, clavePlaca)
+                    clavePlaca = ""
+                    onListo("panel")
+                }
+            }
             return
         }
         when {
@@ -131,7 +151,7 @@ fun PantallaConexion(onListo: (String) -> Unit, onCerrarSesion: () -> Unit, onHi
                 }
             }
 
-            Tarjeta {
+            if (medio != "wifi") Tarjeta {
                 Etiqueta("1. Rol de este teléfono")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = rol == "nodo", onClick = { rol = "nodo"; error = null }, label = { Text("Nodo") })
@@ -162,19 +182,63 @@ fun PantallaConexion(onListo: (String) -> Unit, onCerrarSesion: () -> Unit, onHi
                         },
                         label = { Text("Bluetooth") },
                     )
+                    FilterChip(
+                        selected = medio == "wifi",
+                        onClick = { medio = "wifi"; rol = "panel"; error = null },
+                        label = { Text("Placa Wi-Fi") },
+                    )
                 }
                 Text(
-                    if (medio == "simulacion") {
-                        "Simulación: este teléfono hace de Nodo y de Panel a la vez, sin Bluetooth. Sirve para probar con un solo equipo."
-                    } else {
-                        "Bluetooth: dos teléfonos, uno como Nodo y otro como Panel. Antes empareja ambos en Ajustes → Bluetooth."
+                    when (medio) {
+                        "simulacion" ->
+                            "Simulación: este teléfono hace de Nodo y de Panel a la vez, sin Bluetooth. Sirve para probar con un solo equipo."
+                        "wifi" ->
+                            "Placa Wi-Fi: este teléfono es el Panel y la placa ESP32 es el Nodo. Se comunican por HTTP " +
+                                "con comandos firmados (HMAC-SHA256). Ambos en la misma red."
+                        else ->
+                            "Bluetooth: dos teléfonos, uno como Nodo y otro como Panel. Antes empareja ambos en Ajustes → Bluetooth."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = c.onSurfaceVariant,
                 )
             }
 
-            Tarjeta {
+            if (medio == "wifi") {
+                Tarjeta {
+                    Etiqueta("3. Placa ESP32")
+                    OutlinedTextField(
+                        value = urlPlaca,
+                        onValueChange = { urlPlaca = it.trim().take(80) },
+                        label = { Text("Dirección de la placa") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    OutlinedTextField(
+                        value = clavePlaca,
+                        onValueChange = { clavePlaca = it.take(64) },
+                        label = { Text("Clave de la placa") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (mostrarClavePlaca) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            TextButton(onClick = { mostrarClavePlaca = !mostrarClavePlaca }) {
+                                Text(if (mostrarClavePlaca) "Ocultar" else "Mostrar")
+                            }
+                        },
+                    )
+                    Text(
+                        "La misma clave CLAVE_PLACA del firmware (secretos.h). Con una clave distinta la placa rechaza " +
+                            "los comandos (401) y la app descarta las lecturas. Solo se permite HTTP hacia las " +
+                            "direcciones de network_security_config.xml (192.168.4.1 y 192.168.4.11).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (medio != "wifi") Tarjeta {
                 Etiqueta("3. Protocolo")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(

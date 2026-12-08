@@ -1,0 +1,55 @@
+# Escenario EVA2 · AcuaIoT: app Android (Panel) + ESP32 con firmware.ino (Nodo), por Wi-Fi + HTTP.
+# Ejecutar (Linux con KVM, Android SDK, AVD "pixel8" y Hertzbench):
+#   ./gradlew assembleDebug
+#   deno task hertzbench run <ruta>/eva2.yaml        -> debe terminar en RESULT: PASS
+#
+# Al abrirse con estos extras, la app (solo la versión de depuración) inicia sesión como "demo",
+# se conecta a la placa y envía: UON=55, BOMBA=1, un comando con la firma alterada (401),
+# un comando repetido (409) y AUTO=1. Las líneas que se revisan abajo salen del serial del ESP32
+# y del log de la app con el tag HZB.
+#
+# Requisito de dos dispositivos: copiar este archivo como eva2-avd2.yaml, cambiar "avd" por un
+# segundo AVD (por ejemplo otra versión de Android) y guardar ambas salidas.
+
+name: eva2-acuaiot
+seed: 1
+duration: 180s
+environment: { preset: indoor_office }
+
+nodes:
+  - id: nodo
+    board: esp32
+    firmware: ./firmware
+    position: [0, 0]
+    radios: [{ phy: wifi, channel: 5 }]
+
+  - id: phone
+    board: android
+    position: [6, 0]
+    radios: [{ phy: wifi, channel: 5 }]
+    android:
+      avd: pixel8
+      apk: ./app/build/outputs/apk/debug/app-debug.apk
+      package: cl.inacap.acuaiot
+      activity: .MainActivity
+      extras:
+        board_url: "http://192.168.4.11/"
+        usuario: "demo"
+
+assertions:
+  # La placa arranca y levanta el servidor
+  - serial: { node: nodo, contains: "http listening on 80", within: 40s }
+  # Login y lecturas en la app (las lecturas se guardan en SQLite)
+  - serial: { node: phone, contains: "login OK usuario=demo", within: 120s }
+  - serial: { node: phone, contains: "lectura nivel=", within: 150s }
+  # Cambio de umbral con ACK
+  - serial: { node: phone, contains: "cmd UON=55 -> 200 ACK OK", within: 160s }
+  - serial: { node: nodo, contains: "cmd OK UON=55", within: 160s }
+  # Actuador con ACK
+  - serial: { node: phone, contains: "cmd BOMBA=1 -> 200 ACK OK", within: 165s }
+  - serial: { node: nodo, contains: "cmd OK BOMBA=1", within: 165s }
+  # Seguridad: firma alterada (401) y comando repetido (409), registrados en el serial de la placa
+  - serial: { node: phone, contains: "cmd firma alterada -> 401", within: 170s }
+  - serial: { node: nodo, contains: "seguridad RECHAZADO firma", within: 170s }
+  - serial: { node: phone, contains: "cmd repetido -> 409", within: 175s }
+  - serial: { node: nodo, contains: "seguridad RECHAZADO repeticion", within: 175s }

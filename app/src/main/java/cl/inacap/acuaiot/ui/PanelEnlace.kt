@@ -74,11 +74,19 @@ fun PanelEnlace(modifier: Modifier = Modifier, onDesconectar: () -> Unit) {
                 BotonPrueba("E01 · checksum incorrecto") { Sesion.enviarCrudo("\$CMD,1,UON,50*00") }
                 BotonPrueba("E02 · comando desconocido") { Sesion.enviarComando("XYZ", 1) }
                 BotonPrueba("E03 · valor fuera de rango") { Sesion.enviarComando(Comandos.UON, 999) }
-                BotonPrueba("E04 · número de secuencia repetido") {
+                BotonPrueba(
+                    if (Sesion.esWifi) "E04 · comando repetido (HTTP 409)" else "E04 · número de secuencia repetido",
+                ) {
                     Sesion.enviarDuplicado(Comandos.UON, e?.data?.uon ?: Reglas.UON_DEF)
                 }
-                BotonPrueba("E05 · bomba con nivel < ${Reglas.NIVEL_MIN_SECO} % (baja el simulador)") {
-                    Sesion.enviarComando(Comandos.BOMBA, 1)
+                if (Sesion.esWifi) {
+                    BotonPrueba("E06 · firma alterada (HTTP 401)") {
+                        Sesion.enviarFirmaAlterada(Comandos.BOMBA, 0)
+                    }
+                } else {
+                    BotonPrueba("E05 · bomba con nivel < ${Reglas.NIVEL_MIN_SECO} % (baja el simulador)") {
+                        Sesion.enviarComando(Comandos.BOMBA, 1)
+                    }
                 }
             }
 

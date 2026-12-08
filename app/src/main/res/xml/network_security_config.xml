@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Por defecto Android bloquea todo HTTP sin TLS (solo HTTPS).
+    Excepción acotada: la placa ESP32 de la red local, que no tiene certificado. Ahí la integridad y
+    la autenticidad las da la firma HMAC-SHA256 de cada comando y de cada lectura.
+     - 192.168.4.1  : IP por defecto del ESP32 en modo punto de acceso.
+     - 192.168.4.11 : IP de la placa en el escenario de Hertzbench.
+    Para otra IP, agrégala aquí (y solo esa).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.4.1</domain>
+        <domain includeSubdomains="false">192.168.4.11</domain>
+    </domain-config>
+</network-security-config>

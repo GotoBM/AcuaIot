@@ -4,6 +4,10 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
+import cl.inacap.acuaiot.enlace.TransporteUrl
+import cl.inacap.acuaiot.panel.ClientePanel
+import cl.inacap.acuaiot.panel.PanelHttp
 import cl.inacap.acuaiot.datos.BaseDatos
 import cl.inacap.acuaiot.datos.Evento
 import cl.inacap.acuaiot.datos.Historial
@@ -202,7 +206,10 @@ object Sesion {
     private var nodoMotor: NodoMotor? = null            // Bluetooth, rol Nodo
 
     @Volatile
-    private var panelCliente: PanelCliente? = null      // Bluetooth, rol Panel
+    private var panelCliente: ClientePanel? = null      // Bluetooth (rol Panel) o placa por Wi-Fi
+
+    @Volatile
+    private var wifi = false
 
     @Volatile
     private var externo: EnlaceExterno? = null
@@ -249,14 +256,104 @@ object Sesion {
 
     val activa: Boolean get() = conexionActiva
     val esSimulacion: Boolean get() = simulacion
+    val esWifi: Boolean get() = wifi
     val medioTexto: String get() = medio
     val perfil: Perfil get() = perfilActual
     val cifradoTexto: String
         get() = when {
             simulacion -> "—"
+            wifi -> "Firma HMAC-SHA256 (comandos y lecturas)"
             perfilActual.cifrado -> "AES-256-GCM"
             else -> "Ninguno (texto plano, como las placas)"
         }
+
+    /**
+     * Placa ESP32 por Wi-Fi + HTTP (EVA2). Este teléfono es el Panel; la placa es el Nodo.
+     * [clavePlaca] es la clave compartida con el firmware (CLAVE_PLACA) para las firmas HMAC.
+     */
+    fun iniciarWifi(url: String, clavePlaca: String) {
+        cerrar()
+        val gen = ++generacion
+        perfilActual = Perfil.SEGURO
+        simulacion = false
+        wifi = true
+        origenLocal = "Panel"
+        medio = "Wi-Fi + HTTP (placa ESP32 en ${url.trim()})"
+        _registro.value = emptyList()
+        _enlaceCortado.value = false
+        _estadoEnlace.value = "Conectando…"
+        conexionActiva = true
+
+        val panelLocal = PanelHttp(
+            { SystemClock.elapsedRealtime() },
+            TransporteUrl(url.trim()),
+            clavePlaca.toByteArray(Charsets.UTF_8),
+        )
+        panelLocal.alEvento = { if (gen == generacion) alEventoPanel(it) }
+        panelLocal.alTrafico = { if (gen == generacion) Log.i(TAG_HZB, it) }
+        panelCliente = panelLocal
+        registrar("Panel", TipoRegistro.INFO, "Conectando con la placa en ${url.trim()}…")
+        Log.i(TAG_HZB, "conectando con la placa en ${url.trim()}")
+
+        trabajo = alcance.launch(Dispatchers.IO) {
+            while (isActive) {
+                panelLocal.tick()
+                if (gen == generacion) {
+                    val estadoPanel = panelLocal.estado()
+                    _panel.value = estadoPanel
+                    _estadoEnlace.value = panelLocal.textoEstado
+                    guardarDato(estadoPanel)
+                }
+                delay(PERIODO_TICK_MS)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ prueba automática (Hertzbench)
+
+    /** Tag del log que lee Hertzbench (la "salida serial" del teléfono). */
+    const val TAG_HZB = "HZB"
+
+    /**
+     * Secuencia de la prueba automática de Hertzbench (solo en compilaciones de depuración: ver MainActivity).
+     * Conecta con la placa, inicia sesión (crea la cuenta si no existe) y envía, en orden:
+     * umbral UON=55, BOMBA=1, un comando con la firma alterada (401), un comando repetido (409) y AUTO=1.
+     */
+    fun iniciarPruebaAutomatica(url: String, usuario: String, clave: String, clavePlaca: String) {
+        // Primero la conexión (la pantalla del Panel la necesita activa), después el login.
+        iniciarWifi(url, clavePlaca)
+        alcance.launch {
+            Log.i(TAG_HZB, "prueba automatica: inicio")
+            var r = crearCuenta(usuario, clave.toCharArray())
+            if (r is ResultadoAuth.Rechazo && r.motivo == Motivo.USUARIO_EXISTENTE) {
+                r = iniciarSesion(usuario, clave.toCharArray())
+            }
+            if (r !is ResultadoAuth.Exito) {
+                Log.w(TAG_HZB, "prueba automatica: login fallido $r")
+                return@launch
+            }
+            Log.i(TAG_HZB, "login OK usuario=${r.usuario} rol=${r.rol}")
+
+            // Espera el primer dato válido de la placa (hasta 120 s: el emulador tarda en partir).
+            var espera = 0
+            while (_panel.value?.enlaceOk != true && espera < 120) { delay(1_000); espera++ }
+            if (_panel.value?.enlaceOk != true) {
+                Log.w(TAG_HZB, "prueba automatica: la placa no respondio")
+                return@launch
+            }
+            enviarComando(Comandos.UON, 55)
+            delay(3_000)
+            enviarComando(Comandos.BOMBA, 1)
+            delay(3_000)
+            enviarFirmaAlterada(Comandos.BOMBA, 0)
+            delay(3_000)
+            enviarDuplicado(Comandos.UON, 55)
+            delay(3_000)
+            enviarComando(Comandos.AUTO, 1)
+            delay(3_000)
+            Log.i(TAG_HZB, "prueba automatica: fin")
+        }
+    }
 
     // ------------------------------------------------------------ ciclo de vida
 
@@ -397,6 +494,7 @@ object Sesion {
         nodoMotor = null
         conexionActiva = false
         simulacion = false
+        wifi = false
         medio = "—"
         _panel.value = null
         _nodo.value = null
@@ -439,8 +537,12 @@ object Sesion {
         }
     }
 
+    /** Modo de pruebas (solo placa por Wi-Fi): comando con la firma alterada; la placa responde 401. */
+    fun enviarFirmaAlterada(nombre: String, valor: Int) =
+        ejecutarComoOperador { (it as? PanelHttp)?.enviarFirmaAlterada(nombre, valor) }
+
     /** Control de acceso por rol: solo el operador envía; el observador solo monitorea. */
-    private fun ejecutarComoOperador(accion: (PanelCliente) -> Unit) {
+    private fun ejecutarComoOperador(accion: (ClientePanel) -> Unit) {
         val m = memoria?.panel ?: panelCliente ?: return
         if (!puedeControlar) {
             registrar("Panel", TipoRegistro.AVISO, "Tu rol es observador: no puedes enviar comandos")
@@ -586,6 +688,11 @@ object Sesion {
                         registrar("Panel", TipoRegistro.AVISO, "Cola llena: comando $c descartado")
                     ResultadoComando.Cancelado ->
                         registrar("Panel", TipoRegistro.INFO, "Comando $c cancelado: el enlace se cerró")
+                    ResultadoComando.Caducado ->
+                        registrar(
+                            "Panel", TipoRegistro.AVISO,
+                            "Comando $c descartado: esperó demasiado sin enlace (no se aplican órdenes viejas)",
+                        )
                 }
             }
             is EventoPanel.AckNoSolicitado -> {

@@ -9,13 +9,16 @@
     <!-- Notificaciones en Android 13 o superior (se pide en tiempo de ejecución) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Wi-Fi: HTTP hacia la placa ESP32 en la red local (permiso normal, se concede al instalar) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
-    <!-- Mínimo privilegio: sin INTERNET (no hay Wi-Fi), sin ubicación ni escaneo Bluetooth. -->
+    <!-- Mínimo privilegio: sin ubicación ni escaneo Bluetooth. -->
 
     <application
         android:allowBackup="false"
-        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

@@ -1,198 +1,183 @@
-# AcuaIoT
+# AcuaIoT · EVA2
 
-App Android para monitorear y controlar la bomba de un estanque acuapónico usando **dos teléfonos conectados por Bluetooth**: uno hace de **Nodo IoT** (sensor de nivel y bomba, simulados) y el otro de **Panel de control**.
+App Android que **monitorea y controla la bomba de un estanque acuapónico** conectándose por **Wi-Fi + HTTP** a la placa de la EVA1 (ahora un **ESP32**). La app reemplaza al Nodo 2 de la EVA1: muestra y guarda las lecturas del sensor de nivel, cambia los umbrales y enciende o apaga la bomba, con login y comunicación protegida. El sistema completo se prueba emulado en **Hertzbench**.
 
-Asignatura: Aplicaciones Móviles para IoT (TI3042) · INACAP · Unidad 2 (evaluación formativa y sumativa).
+Aplicaciones Móviles para IoT (TI3V42) · INACAP · Evaluación 13 (EVA2) · en dupla.
+
+## Integrantes
+
+> ✏️ *Confirmar nombres.*
+
+- René Arancibia
+- Gustavo Barrientos
+
+## Contenido del repositorio
+
+```
+app/                 Proyecto Android Studio (Kotlin + Jetpack Compose)
+firmware/
+  firmware.ino       Nodo ESP32: sensor de nivel + bomba, servidor HTTP con comandos firmados
+  secretos.h.ejemplo Plantilla de la clave y la red (secretos.h no se sube)
+eva2.yaml            Escenario de Hertzbench (placa + teléfono emulados)
+```
 
 ---
 
-## 1. Problemática
+## 1. Problema
 
-> ✏️ *Ajustar con el texto del proyecto de la Unidad 1.*
+> ✏️ *Ajustar con el texto de la EVA1.*
 
-En un sistema acuapónico el agua circula entre el estanque de los peces y las camas de cultivo impulsada por una bomba. Si la bomba funciona con el estanque casi vacío se daña (marcha en seco); si no se enciende a tiempo, el agua se estanca y el cultivo y los peces se ven afectados. Hoy esa vigilancia se hace a mano.
-
-AcuaIoT automatiza el control de la bomba según el nivel del estanque, permite que un operador la controle a distancia, avisa cuando hay un problema (nivel crítico, pérdida de conexión) y guarda el historial del nivel. En esta unidad el dispositivo de campo se simula con un segundo teléfono; en la Unidad 4 lo reemplaza la placa real (ESP32).
+En un sistema acuapónico la bomba mueve el agua entre el estanque de los peces y las camas de cultivo. Si funciona con el estanque casi vacío se daña (marcha en seco); si no se enciende a tiempo, el agua se estanca. En la EVA1 se construyó un prototipo con dos microcontroladores: el **Nodo 1** mide el nivel y controla la bomba con histéresis, y el **Nodo 2** es una consola remota. En la EVA2 el Nodo 2 se reemplaza por una **app Android** que permite al operador ver el nivel en vivo, consultar el historial y controlar la bomba desde el teléfono, de forma autenticada y segura.
 
 ## 2. Funcionalidades
 
-| ID | Funcionalidad | Quién la usa | Evaluación |
-|---|---|---|---|
-| F1 | El Nodo mide el nivel del estanque (deslizador) y envía una trama `DATA` cada 1 s. | Nodo | Formativa y sumativa |
-| F2 | El Panel muestra nivel, bomba, modo, umbrales y calidad del enlace en vivo. | Panel | Formativa y sumativa |
-| F3 | El Panel envía comandos (encender/apagar bomba, modo automático, umbrales) y el Nodo confirma con `ACK`. | Panel → Nodo | Formativa y sumativa |
-| F4 | Notificaciones: nivel crítico, enlace perdido y fail-safe en el Panel; comando recibido en el Nodo. | Ambos | Formativa y sumativa |
-| F5 | Si se pierde el enlace, el Nodo pasa a un estado seguro (fail-safe) y ambos teléfonos avisan. | Ambos | Formativa y sumativa |
-| F6 | Login con usuario y contraseña; roles operador y observador. | Ambos | Sumativa |
-| F7 | Cada lectura y cada evento se guardan en SQLite y se consultan en el Historial (lista y curva de nivel). | Panel | Sumativa |
+| ID | Funcionalidad |
+|---|---|
+| F1 | La placa mide el nivel (0–100 %) y controla la bomba en modo automático con histéresis (UON 70 % / UOFF 40 %), aunque la app no esté conectada. |
+| F2 | La app consulta la placa cada 1 s y muestra nivel, bomba, modo, umbrales y estado del enlace. |
+| F3 | La app cambia los umbrales (UON, UOFF), enciende o apaga la bomba (modo manual) y vuelve a modo automático; la placa responde con `ACK`. |
+| F4 | Login con usuario y contraseña; roles operador (controla) y observador (solo mira). |
+| F5 | Cada lectura y cada evento se guardan en SQLite; historial con resumen, curva de nivel y lista. |
+| F6 | Contingencia: si la placa deja de responder, la app muestra «Reconectando…», reintenta con espera creciente y envía los comandos pendientes al volver. |
+| F7 | Notificaciones: nivel crítico, enlace perdido, fail-safe y comandos rechazados. |
+| F8 | Salvaguardas de la placa (EVA1): bomba bloqueada bajo 10 % (marcha en seco), modo manual que caduca a los 60 s y fail-safe a los 15 s sin comandos válidos. |
 
-**Control automático del Nodo:** la bomba se enciende cuando el nivel llega al umbral de encendido (UON, 70 % por defecto) y se apaga al bajar al umbral de apagado (UOFF, 40 %), con histéresis. Bajo el **10 %** la bomba nunca opera, ni siquiera con una orden manual (protección de marcha en seco). Una orden manual caduca a los 60 s.
-
-## 3. Herramientas y justificación
+## 3. Herramientas
 
 | Pieza | Elección | Por qué |
 |---|---|---|
-| IDE y lenguaje | Android Studio + **Kotlin** | Lenguaje recomendado por Google para Android («Kotlin-first»); evita errores por nulos y trae corrutinas para trabajar con conexiones. |
-| Interfaz | **Jetpack Compose + Material 3** | Viene en la plantilla de Android Studio y sigue las guías de diseño de Android. |
-| Conectividad | APIs nativas `android.bluetooth` | Sin librerías externas. Las tareas de red corren fuera del hilo de la interfaz. |
-| Autenticación y datos | **SQLite** (`SQLiteOpenHelper`) | Incluido en Android: funciona sin Internet dentro del invernadero, sin cuentas ni configuración. |
-| Seguridad | `javax.crypto`: **PBKDF2** y **AES-256-GCM** | Incluidos en Android; nada que instalar. |
-| Notificaciones | Locales con `NotificationCompat` | Llegan al instante al recibir un dato o un comando, sin servidor. |
+| App | Android Studio + **Kotlin** + **Jetpack Compose / Material 3** | Lenguaje y kit de interfaz recomendados por Google; corrutinas para la red. |
+| Red en la app | `HttpURLConnection` (incluido en Android) | Sin librerías externas: menos dependencias que auditar. |
+| Login y datos | **SQLite** (`SQLiteOpenHelper`) | Viene con Android y funciona sin Internet. Room también sirve; SQLite directo evita agregar dependencias. |
+| Seguridad | `javax.crypto`: **PBKDF2** (contraseñas), **HMAC-SHA256** (firma), AES-GCM (perfil Bluetooth) | Incluidos en Android; en la placa, HMAC con **mbedTLS** del ESP32. |
+| Placa | **ESP32** con Arduino (`WiFi.h`, `WebServer.h`) | El Arduino Uno de la EVA1 no tiene Wi-Fi; el ESP32 sí y lo emula Hertzbench. |
+| Pruebas | JUnit (246 pruebas) y **Hertzbench** (sistema completo emulado) | |
 
-- Paquete `cl.inacap.acuaiot` · minSdk 26 (Android 8.0) · targetSdk 37 · Kotlin DSL.
-- No se agregan librerías fuera de la plantilla, salvo `material-icons-core` para los íconos de la barra inferior.
+## 4. Enlace elegido: Wi-Fi + HTTP
 
-## 4. Medio inalámbrico: Bluetooth clásico
-
-| Criterio | Situación | Conclusión |
-|---|---|---|
-| Distancia | Nodo y Panel en la misma sala (menos de 10 m). | Bluetooth alcanza. |
-| Energía | El Nodo real (ESP32) podría funcionar a batería. | Bluetooth consume menos que Wi-Fi. |
-| Estabilidad | La red de la sede aísla a los equipos entre sí. | Bluetooth no depende de la red. |
-| Volumen de datos | Una trama corta por segundo. | Cualquier medio sirve. |
-
-Se usa **Bluetooth clásico RFCOMM** en su variante segura (`listenUsingRfcommWithServiceRecord`, sin «Insecure»): solo se conectan equipos **emparejados** y el enlace queda cifrado por el propio Bluetooth. Encima va el cifrado AES-GCM de la app. Es el mismo perfil serie (SPP) del HC-05 y del ESP32, así que en la Unidad 4 el Panel podrá conectarse a la placa casi sin cambios.
-
-La app tiene además un modo **Simulación** (Nodo y Panel en un solo teléfono, en memoria) para probar sin un segundo equipo.
-
-## 5. Protocolo de mensajes
-
-Una trama ASCII por línea, con checksum XOR: `$CUERPO*CS`.
-
-| Trama | Dirección | Significado |
-|---|---|---|
-| `DATA,seq,nivel,bomba,modo,uon,uoff,fs` | Nodo → Panel, cada 1 s | Lectura: nivel (%), bomba (0/1), modo (0 = AUTO, 1 = MANUAL), umbrales y fail-safe. |
-| `CMD,seq,NOMBRE,valor` | Panel → Nodo | Comandos `BOMBA 0/1`, `AUTO 1`, `UON n`, `UOFF n`. |
-| `ACK,seq,OK` · `ACK,seq,ERR,Exx` | Nodo → Panel | Confirmación o rechazo del comando. |
-| `HB,seq` | Panel → Nodo, cada 1 s | Latido: le dice al Nodo que el Panel sigue ahí. |
-
-Códigos de error: `E01` formato o checksum inválido · `E02` comando desconocido · `E03` valor fuera de rango · `E04` número de secuencia repetido · `E05` marcha en seco.
-
-Toda línea que no cumpla el formato se descarta.
-
-**Perfiles** (deben coincidir en ambos teléfonos):
-- **Seguro:** cada trama viaja cifrada con AES-256-GCM. Es el que se usa en la demostración.
-- **Placas EVA1:** texto plano y comportamiento idéntico a los `.ino` de la evaluación anterior, para conectar con placas reales.
-
-## 6. Autenticación y almacenamiento
-
-- **Método:** usuarios locales en SQLite. Se eligió porque la app opera sin Internet garantizado, hay pocos usuarios por equipo y no se necesita sincronizar entre sedes. Si más adelante hiciera falta compartir usuarios, se migraría a Firebase Authentication.
-- La contraseña **nunca se guarda**: se almacena un resumen **PBKDF2-HMAC-SHA256** con sal aleatoria de 16 bytes y 120 000 iteraciones.
-- El primer usuario registrado es **operador** (monitorea y envía comandos); los siguientes son **observadores** (solo monitorean).
-- Contraseña de 8 a 128 caracteres. Tras **5 intentos fallidos** el usuario queda bloqueado **30 s**.
-- Base `acuaiot.db`, versión 2:
-
-| Tabla | Contenido |
+| Criterio | Análisis |
 |---|---|
-| `usuarios` | usuario, sal, hash, rol, iteraciones |
-| `lecturas` | momento, nivel, bomba, modo, umbrales, fail-safe (una fila por trama `DATA`) |
-| `eventos` | momento, origen (Panel/Nodo), tipo, texto |
+| Compatibilidad | Hertzbench emula Wi-Fi y BLE, **no Bluetooth clásico**. La EVA1 usaba un enlace serie (HC-12), así que se cambia. |
+| Distancia | Wi-Fi en interior alcanza 30–50 m, más que BLE (~10–30 m): el teléfono no necesita estar junto al estanque. |
+| Energía | La placa va enchufada (mueve una bomba), así que el mayor consumo del Wi-Fi no es problema; BLE sería mejor solo con batería. |
+| Simplicidad | HTTP es pedir/responder: cada comando tiene su respuesta y su código (200, 401, 409…), fácil de depurar y de probar. |
+| Recomendación de la guía | Wi-Fi + HTTP es el camino recomendado en la guía EVA2. |
 
-El historial guarda como máximo 20 000 lecturas (unas 5,5 horas) y 2 000 eventos; lo más antiguo se borra solo.
+La app sigue teniendo los medios de la Unidad 2 (Simulación y Bluetooth entre dos teléfonos), pero el de esta evaluación es **«Placa Wi-Fi»**.
 
-## 7. Mockup y navegación
+## 5. Formato de mensajes
 
-> ✏️ *Agregar la imagen del mockup en `docs/mockup.png` y enlazarla aquí.*
+Se conservan las **tramas de la EVA1** (`$CUERPO*CS`, checksum XOR de 2 dígitos hex), ahora dentro de HTTP:
 
-```
-Login ──► Conexión ──┬──► Nodo (sensor y bomba)
-                     ├──► Panel ─ Dashboard │ Enlace │ Reglas │ Historial
-                     └──► Historial guardado (sin conexión)
-```
-
-| Pantalla | Qué muestra |
+| Petición | Respuesta |
 |---|---|
-| **Login** | Usuario, contraseña, «Ingresar» y «Crear cuenta». |
-| **Conexión** | Sesión y rol; 1) rol del teléfono, 2) medio (Simulación o Bluetooth), 3) protocolo, 4) código de vinculación de 6 dígitos, 5) teléfono Nodo emparejado. |
-| **Nodo** | Deslizador de nivel (reemplaza al sensor), estado de la bomba, modo, fail-safe y registro. |
-| **Panel · Dashboard** | Nivel con barra y umbrales, bomba, modo y botones de control (solo operador). |
-| **Panel · Enlace** | Estado y calidad del enlace (latencia, tramas perdidas o inválidas), modo de pruebas y consola. |
-| **Panel · Reglas** | Umbrales UON y UOFF y salvaguardas. |
-| **Historial** | Resumen, curva de nivel, últimas lecturas y eventos guardados. |
+| `GET /lectura` | `$DATA,seq,nivel,bomba,modo,uon,uoff,fs*CS;firma` |
+| `GET /cmd?n=<contador>&trama=<$CMD,seq,NOMBRE,valor*CS>&sig=<firma>` | `$ACK,seq,OK*CS` o `$ACK,seq,ERR,Exx*CS` |
+| `GET /cmd?…&trama=<$HB,seq*CS>…` (latido cada 5 s) | `$ACK,seq,OK*CS` |
 
-## 8. Medidas de seguridad (ISO/IEC 27400 y lineamientos OT)
+- **Firma de comando:** `HMAC-SHA256(clave, "CMD;" + n + ";" + trama)` en hexadecimal.
+- **Firma de lectura:** `HMAC-SHA256(clave, "LEC;" + trama)`. El prefijo distinto impide usar una firma de lectura como firma de comando.
+- **Contador `n`:** número de 64 bits que solo crece (la app parte de la hora en milisegundos).
+- **Comandos:** `UON n` (20–95), `UOFF n` (5–90), con al menos 5 % de separación; `BOMBA 0|1` (modo manual); `AUTO 1`.
 
-| Medida | Qué hace | Dónde | Criterio |
-|---|---|---|---|
-| PBKDF2-SHA256 con sal y 120 000 iteraciones | La contraseña nunca se guarda; adivinarla es lento. | `seguridad/Cripto.kt`, `datos/BaseDatos.kt` | Cifrado de credenciales |
-| Comparación en tiempo constante | `MessageDigest.isEqual` no revela cuántos bytes coinciden. | `Cripto.verificar` | Cifrado de credenciales |
-| Respuesta igual para usuario inexistente | Mismo mensaje y mismo tiempo de cálculo: no revela qué usuarios existen. | `seguridad/Autenticador.kt` | Control de acceso |
-| Bloqueo tras 5 fallos (30 s) | Frena la fuerza bruta. Vive fuera de la pantalla: rotar el teléfono no lo reinicia. | `Autenticador.kt` | Control de acceso |
-| Roles operador y observador | Solo el operador envía comandos (mínimo privilegio). | `Autenticador.kt`, `Sesion.kt` | Control de acceso |
-| AES-256-GCM en cada trama | Sin el código de vinculación nadie lee ni altera lo que viaja; GCM detecta alteraciones. | `Cripto.kt`, `seguridad/CanalCifrado.kt` | Cifrado de datos |
-| Datos asociados distintos por sentido | Un mensaje del Nodo no se puede reenviar al Nodo como si fuera del Panel (reflexión). | `CanalCifrado.kt` | Cifrado de datos |
-| Número de secuencia y checksum | Rechaza tramas repetidas (`E04`) o corruptas (`E01`). | `protocolo/`, `nodo/NodoMotor.kt` | Protección de datos |
-| Validación estricta de tramas | Formato, largo máximo y rangos; lo demás se descarta. | `protocolo/Protocolo.kt` | Protección de datos |
-| Bluetooth RFCOMM seguro | Solo equipos emparejados; enlace cifrado por Bluetooth. | `enlace/BluetoothEnlace.kt` | Conexiones seguras |
-| `usesCleartextTraffic="false"` | Android bloquea cualquier HTTP sin TLS. | `AndroidManifest.xml` | HTTPS / TLS |
-| Consultas con parámetros (`?`) | Evita la inyección SQL. | `BaseDatos.kt` | Protección de datos |
-| Sin respaldo ni traspaso de datos | `allowBackup="false"` y reglas que excluyen todo: la base no sale del teléfono. | Manifiesto, `res/xml/` | Protección de datos |
-| Retención limitada | Solo se guardan las lecturas y eventos más recientes. | `datos/Historial.kt` | Protección de datos |
-| Permisos mínimos, en tiempo de ejecución | Solo `BLUETOOTH_CONNECT` y `POST_NOTIFICATIONS`; sin ubicación, escaneo ni Internet. | Manifiesto, `MainActivity.kt`, `PantallaConexion.kt` | Permisos adecuados |
-| Fail-safe del Nodo | Sin tramas válidas en 15 s: cancela el modo manual y vuelve a AUTO con los umbrales por defecto. | `NodoMotor.kt` | Lineamiento OT (estado seguro) |
-| Protección de marcha en seco | Bajo 10 % la bomba nunca opera, aunque llegue una orden manual (`E05`). | `NodoMotor.kt` | Lineamiento OT |
-| Caducidad del modo manual | Una orden remota no deja la bomba forzada más de 60 s. | `NodoMotor.kt` | Lineamiento OT |
+| Código HTTP | Trama | Significado |
+|---|---|---|
+| 200 | `ACK,seq,OK` | Aceptado |
+| 400 | `E01` | Formato o checksum inválido |
+| 401 | `E06` | **Firma inválida**: comando no autenticado |
+| 409 | `E04` | **Comando repetido**: contador repetido o menor |
+| 422 | `E02` / `E03` / `E05` | Comando desconocido / valor fuera de rango / marcha en seco |
 
-**Límites declarados:** un código de 6 dígitos con sal fija es suficiente para la demostración, pero no para producción. En producción se usaría un intercambio de claves (por ejemplo ECDH) o claves guardadas en el Android Keystore. Además, el Nodo confía en cualquier Panel que conozca el código: no verifica el rol del usuario que envía cada comando (el rol se controla en el Panel). El perfil «Placas EVA1» no cifra; existe solo para compatibilidad con las placas.
+Lo que no calza con el formato se descarta en ambos lados.
 
-## 9. Pruebas
+## 6. Medidas de seguridad
 
-### Pruebas unitarias
+| Medida | Dónde | Qué protege |
+|---|---|---|
+| Contraseñas con PBKDF2-SHA256, sal de 16 bytes y 120 000 iteraciones | `seguridad/Cripto.kt`, `datos/BaseDatos.kt` | Credenciales guardadas |
+| Bloqueo de 30 s tras 5 intentos fallidos; misma respuesta si el usuario no existe | `seguridad/Autenticador.kt` | Fuerza bruta y enumeración de usuarios |
+| Roles operador y observador | `Sesion.kt`, pantallas del Panel | Control de acceso (mínimo privilegio) |
+| **Firma HMAC-SHA256 de cada comando** (401 si no coincide) | `seguridad/Firma.kt`, `firmware.ino` | Solo quien tiene la clave controla la bomba |
+| **Contador anti-repetición** (409 si se repite) | `panel/PanelHttp.kt`, `firmware.ino` | Reenvío de comandos capturados |
+| **Firma de cada lectura** y checksum | `PanelHttp.kt`, `firmware.ino` | Lecturas falsas o alteradas |
+| Comparación de firmas en tiempo constante | `Firma.verificar`, `igualSeguro()` | Ataques por tiempo |
+| Validación estricta de tramas y rangos (E01–E05) | `protocolo/`, `firmware.ino` | Datos malformados |
+| HTTP sin TLS **solo** hacia la IP de la placa | `res/xml/network_security_config.xml` | Todo lo demás exige HTTPS |
+| La clave de la placa no está en el repositorio | `firmware/secretos.h` en `.gitignore` | Fuga de secretos |
+| Consultas SQL con parámetros; sin respaldo ni traspaso de datos | `BaseDatos.kt`, manifiesto | Inyección SQL y fuga de la base |
+| Prueba automática solo en la versión de depuración | `MainActivity.kt` | Que otra app abra AcuaIoT con extras y la haga iniciar sesión |
+| Fail-safe, marcha en seco y caducidad del modo manual | `firmware.ino` | Estado seguro de la bomba (lineamiento OT) |
+| Los comandos en cola caducan a los 60 s | `PanelHttp.kt` | Que se aplique una orden vieja al reconectar |
 
-`app/src/test` tiene **223 pruebas** (protocolo, Nodo, Panel, enlace cifrado sobre sockets, autenticación e historial). Para correrlas, en Android Studio: clic derecho en `app/src/test` → **Run Tests**. Desde la terminal:
+**Límites declarados:**
+- HTTP no cifra el contenido: alguien en la misma red puede **leer** el nivel, pero no puede alterarlo ni enviar comandos sin la clave. Para ocultarlo haría falta HTTPS en el ESP32 o cifrado AES-GCM de las tramas.
+- La clave es compartida y fija. En producción se usaría una clave por dispositivo guardada en el Android Keystore y en la eFuse/NVS cifrada del ESP32.
+- Si el ESP32 se reinicia, su contador vuelve a 0 y aceptaría un comando viejo capturado antes del reinicio. Se resolvería guardando el contador en la memoria no volátil (NVS).
+- La placa no conoce los roles: el control de acceso por rol se hace en la app.
+- La prueba automática usa credenciales de prueba (`demo`) y la clave de demostración, solo en la versión de depuración.
+
+## 7. Pruebas
+
+### Pruebas unitarias (en el PC)
+
+**246 pruebas** en `app/src/test`. Las de EVA2 son `FirmaTest` (vector oficial del RFC 4231), `PanelHttpTest` (contra una placa simulada con las mismas reglas que el firmware: firma, anti-repetición, reconexión, cola y caducidad) y `TransporteUrlTest` (contra un servidor HTTP real).
 
 ```powershell
 .\gradlew.bat testDebugUnitTest
 ```
 
-### Pruebas de funcionamiento
+### Pruebas del sistema en Hertzbench
 
-> ✏️ *Completar «Resultado obtenido» y agregar las capturas en `docs/capturas/`.*
+> ✏️ *Completar «Resultado» con la salida de `hertzbench run` y pegarla abajo.*
 
-| ID | Caso | Pasos | Resultado esperado | Resultado obtenido |
-|---|---|---|---|---|
-| P1 | Conexión | Nodo espera; el Panel elige al Nodo e inicia (perfil Seguro, mismo código). | Ambos muestran «Conectado». | Pendiente |
-| P2 | Monitoreo | Mover el deslizador del Nodo a 55 %. | El Panel muestra 55 % en 1 s o menos. | Pendiente |
-| P3 | Alerta | Bajar el nivel bajo 10 %. | Notificación «Nivel crítico» en el Panel; no se repite hasta subir y volver a bajar. | Pendiente |
-| P4 | Control | Panel: encender la bomba (nivel sobre 10 %). | El Nodo muestra la bomba encendida y recibe la notificación; el Panel registra el `ACK`. | Pendiente |
-| P5 | Código distinto | Nodo con 111111 y Panel con 222222. | Se conectan, pero no pasa ningún dato. | Pendiente |
-| P6 | Pérdida de enlace | Apagar el Bluetooth del Nodo con la bomba en manual. | Aviso «Enlace perdido» en ambos; a los 15 s el Nodo entra en fail-safe y vuelve a AUTO. | Pendiente |
-| P7 | Permiso negado | Negar el permiso de Bluetooth e intentar iniciar. | Mensaje claro en pantalla; la app no se cierra. | Pendiente |
-| P8 | Registro y roles | Crear dos cuentas. | La primera es operador y la segunda observador. | Pendiente |
-| P9 | Login incorrecto | Contraseña equivocada 5 veces. | Mensaje de error y bloqueo de 30 s. | Pendiente |
-| P10 | Contraseña corta | Registrar con 5 caracteres. | Se rechaza (mínimo 8). | Pendiente |
-| P11 | Control de acceso | Ingresar como observador y abrir el Panel. | Ve los datos; los controles están deshabilitados. | Pendiente |
-| P12 | Almacenamiento | Conectar 1 minuto y abrir el Historial. | Unas 60 lecturas con su hora y la curva de nivel. | Pendiente |
-| P13 | Persistencia | Cerrar la app del todo y abrir «Ver historial guardado». | El historial sigue ahí. | Pendiente |
-| P14 | Credenciales protegidas | App Inspection → Database Inspector → tabla `usuarios`. | Solo se ven la sal y el hash (BLOB), no la contraseña. | Pendiente |
-| P15 | Marcha en seco | Con nivel bajo 10 %: el botón de encender queda deshabilitado; en la consola de la pestaña Enlace escribir `BOMBA 1`. | El Nodo responde `E05`; el Panel notifica «comando rechazado». | Pendiente |
+| Prueba | Qué tiene que pasar | Cómo se verifica | Resultado |
+|---|---|---|---|
+| Login | Sin sesión no se ven los controles; credenciales incorrectas se rechazan. | Manual en la app; `login OK usuario=demo` en el escenario | Pendiente |
+| Lecturas | Llegan a la app, se ven y se guardan. | `lectura nivel=… guardada` (tag HZB); pestaña Historial | Pendiente |
+| Comandos | Cambiar el umbral y la bomba responde ACK. | `cmd UON=55 -> 200 ACK OK`, `cmd OK UON=55`, `cmd BOMBA=1 -> 200 ACK OK`, `cmd OK BOMBA=1` | Pendiente |
+| Seguridad | Comando adulterado da 401 y repetido da 409; el serial lo registra. | `cmd firma alterada -> 401`, `seguridad RECHAZADO firma`, `cmd repetido -> 409`, `seguridad RECHAZADO repeticion` | Pendiente |
+| Contingencia | Con el nodo detenido, la app muestra «Reconectando…» y se recupera sola. | Manual: detener la placa y volver a iniciarla | Pendiente |
+| Dos dispositivos | El escenario pasa con dos AVD distintos. | `eva2.yaml` con `pixel8` y una copia con otro AVD | Pendiente |
 
-## 10. Cómo ejecutar
+```
+(pegar aquí la salida de hertzbench run con RESULT: PASS)
+```
 
-1. Clonar el repositorio y abrir la carpeta en **Android Studio** (File → Open). Esperar la sincronización de Gradle.
-2. En cada teléfono, activar **Opciones de desarrollador → Depuración por USB**, conectarlo y presionar **Run ▶**. La app queda instalada en ambos.
-3. Emparejar los dos teléfonos una vez en **Ajustes → Bluetooth**.
-4. Aceptar los permisos de **Dispositivos cercanos** y **Notificaciones**.
-5. Crear una cuenta (la primera es operador) e ingresar.
-6. **Teléfono A:** rol Nodo · Bluetooth · perfil Seguro · código, por ejemplo `123456` → Iniciar.
-7. **Teléfono B:** rol Panel · Bluetooth · perfil Seguro · mismo código · elegir el teléfono A → Iniciar.
+## 8. Cómo ejecutar
 
-Para probar con un solo teléfono, elegir el medio **Simulación**.
+### En Hertzbench (emulado)
 
-Para llevar un APK: **Build → Generate App Bundles or APKs → Generate APKs**. Queda en `app/build/outputs/apk/debug/app-debug.apk`.
+Requiere Linux con KVM (en Windows, WSL2), Android SDK, un AVD llamado `pixel8` y Hertzbench.
 
-## 11. Estructura del código
+```bash
+./gradlew assembleDebug
+deno task hertzbench run /ruta/al/repo/eva2.yaml     # debe terminar en RESULT: PASS
+```
+
+### Con la app a mano
+
+1. Abrir el proyecto en Android Studio y presionar **Run ▶**.
+2. Crear una cuenta (la primera es operador) e ingresar.
+3. En la pantalla de conexión elegir **Placa Wi-Fi**, escribir la dirección de la placa (`http://192.168.4.1/` o `http://192.168.4.11/`) y la **clave de la placa**.
+4. **Iniciar**: el Panel muestra el nivel; la pestaña **Enlace** tiene los botones de prueba (E01, E02, E03, E04 repetido, E06 firma alterada).
+
+### Firmware
+
+1. Copiar `firmware/secretos.h.ejemplo` como `firmware/secretos.h` y poner la clave y la red. Sin ese archivo se usa la clave de demostración `acuaiot-demo-2026` (la misma de la prueba automática).
+2. `SENSOR_SIMULADO 1` usa un nivel simulado (para el emulador); con `0` lee el potenciómetro en el pin 34, como en la EVA1.
+3. Pines: nivel GPIO 34, relé GPIO 26, LED GPIO 27.
+
+## 9. Estructura de la app
 
 ```
 app/src/main/java/cl/inacap/acuaiot/
-├── MainActivity.kt        Punto de entrada, permiso de notificaciones y navegación
-├── Sesion.kt              Estado de la app: usuario, rol, conexión, registro, historial
-├── Notificaciones.kt      Canales y notificaciones locales
+├── MainActivity.kt        Entrada, permisos, navegación y prueba automática (solo depuración)
+├── Sesion.kt              Estado: usuario, rol, conexión, registro, historial, log HZB
+├── Notificaciones.kt      Notificaciones locales
 ├── datos/                 SQLite: usuarios, lecturas y eventos
-├── enlace/                Bluetooth (servidor y cliente), enlace en memoria, lectura de líneas
-├── nodo/                  Lógica del Nodo: control con histéresis, fail-safe, marcha en seco
-├── panel/                 Lógica del Panel: latido, comandos con ACK, estadísticas
-├── protocolo/             Tramas $CUERPO*CS, checksum, reglas y perfiles
-├── seguridad/             PBKDF2, AES-GCM, canal cifrado, autenticador y roles
-└── ui/                    Pantallas en Compose y tema oscuro Material 3
+├── enlace/                TransporteHttp (Wi-Fi), Bluetooth y enlace en memoria
+├── panel/                 PanelHttp (placa Wi-Fi), PanelCliente (Bluetooth/simulación)
+├── protocolo/             Tramas $CUERPO*CS, checksum, reglas
+├── seguridad/             PBKDF2, HMAC, AES-GCM, autenticador y roles
+└── ui/                    Pantallas en Compose
 ```
