@@ -16,3 +16,7 @@ local.properties
 
 # Secretos del firmware (clave HMAC y Wi-Fi): nunca se suben
 firmware/secretos.h
+
+# Python compilado
+__pycache__/
+*.pyc
