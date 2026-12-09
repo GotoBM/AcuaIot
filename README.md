@@ -71,12 +71,12 @@ Se conservan las **tramas de la EVA1** (`$CUERPO*CS`, checksum XOR de 2 dígitos
 
 | Petición | Respuesta |
 |---|---|
-| `GET /lectura` | `$DATA,seq,nivel,bomba,modo,uon,uoff,fs*CS;firma` |
+| `GET /lectura?r=<desafío>` | `$DATA,seq,nivel,bomba,modo,uon,uoff,fs*CS;firma` |
 | `GET /cmd?n=<contador>&trama=<$CMD,seq,NOMBRE,valor*CS>&sig=<firma>` | `$ACK,seq,OK*CS` o `$ACK,seq,ERR,Exx*CS` |
 | `GET /cmd?…&trama=<$HB,seq*CS>…` (latido cada 5 s) | `$ACK,seq,OK*CS` |
 
 - **Firma de comando:** `HMAC-SHA256(clave, "CMD;" + n + ";" + trama)` en hexadecimal.
-- **Firma de lectura:** `HMAC-SHA256(clave, "LEC;" + trama)`. El prefijo distinto impide usar una firma de lectura como firma de comando.
+- **Firma de lectura:** `HMAC-SHA256(clave, "LEC;" + r + ";" + trama)`, donde `r` es un desafío aleatorio de 16 bytes que la app inventa en cada consulta. Así una lectura vieja grabada por un tercero no sirve como respuesta a otra consulta. El prefijo distinto impide usar una firma de lectura como firma de comando.
 - **Contador `n`:** número de 64 bits que solo crece (la app parte de la hora en milisegundos).
 - **Comandos:** `UON n` (20–95), `UOFF n` (5–90), con al menos 5 % de separación; `BOMBA 0|1` (modo manual); `AUTO 1`.
 
@@ -99,13 +99,13 @@ Lo que no calza con el formato se descarta en ambos lados.
 | Roles operador y observador | `Sesion.kt`, pantallas del Panel | Control de acceso (mínimo privilegio) |
 | **Firma HMAC-SHA256 de cada comando** (401 si no coincide) | `seguridad/Firma.kt`, `firmware.ino` | Solo quien tiene la clave controla la bomba |
 | **Contador anti-repetición** (409 si se repite) | `panel/PanelHttp.kt`, `firmware.ino` | Reenvío de comandos capturados |
-| **Firma de cada lectura** y checksum | `PanelHttp.kt`, `firmware.ino` | Lecturas falsas o alteradas |
+| **Firma de cada lectura con desafío aleatorio** y checksum | `PanelHttp.kt`, `firmware.ino` | Lecturas falsas, alteradas o **viejas reenviadas** |
 | Comparación de firmas en tiempo constante | `Firma.verificar`, `igualSeguro()` | Ataques por tiempo |
 | Validación estricta de tramas y rangos (E01–E05) | `protocolo/`, `firmware.ino` | Datos malformados |
 | HTTP sin TLS **solo** hacia la IP de la placa | `res/xml/network_security_config.xml` | Todo lo demás exige HTTPS |
-| La clave de la placa no está en el repositorio | `firmware/secretos.h` en `.gitignore` | Fuga de secretos |
+| La clave de la placa no está en el repositorio y **no hay clave por defecto**: sin `secretos.h` el firmware no compila, y con una clave pública o corta la placa rechaza todo comando | `firmware/secretos.h` en `.gitignore`, `claveSegura()` | Fuga de secretos y placas con clave conocida |
 | Consultas SQL con parámetros; sin respaldo ni traspaso de datos | `BaseDatos.kt`, manifiesto | Inyección SQL y fuga de la base |
-| Prueba automática solo en la versión de depuración | `MainActivity.kt` | Que otra app abra AcuaIoT con extras y la haga iniciar sesión |
+| Prueba automática solo en la versión de depuración, con sesión en memoria (no crea cuentas) y sin clave de placa por defecto | `MainActivity.kt`, `Sesion.kt` | Que otra app abra AcuaIoT con extras y deje una cuenta con contraseña conocida o controle la placa |
 | Fail-safe, marcha en seco y caducidad del modo manual | `firmware.ino` | Estado seguro de la bomba (lineamiento OT) |
 | Los comandos en cola caducan a los 60 s | `PanelHttp.kt` | Que se aplique una orden vieja al reconectar |
 
@@ -114,7 +114,7 @@ Lo que no calza con el formato se descarta en ambos lados.
 - La clave es compartida y fija. En producción se usaría una clave por dispositivo guardada en el Android Keystore y en la eFuse/NVS cifrada del ESP32.
 - Si el ESP32 se reinicia, su contador vuelve a 0 y aceptaría un comando viejo capturado antes del reinicio. Se resolvería guardando el contador en la memoria no volátil (NVS).
 - La placa no conoce los roles: el control de acceso por rol se hace en la app.
-- La prueba automática usa credenciales de prueba (`demo`) y la clave de demostración, solo en la versión de depuración.
+- La prueba automática de Hertzbench usa la clave **pública** de demostración `acuaiot-demo-2026`. La placa solo la acepta si `secretos.h` la habilita a propósito (`PERMITIR_CLAVE_DEMO 1`), y eso es solo para el emulador.
 
 ## 7. Pruebas
 
@@ -147,7 +147,7 @@ Lo que no calza con el formato se descarta en ambos lados.
 
 ### En Hertzbench (emulado)
 
-Requiere Linux con KVM (en Windows, WSL2), Android SDK, un AVD llamado `pixel8` y Hertzbench.
+Requiere Linux con KVM (en Windows, WSL2), Android SDK, un AVD llamado `pixel8` y Hertzbench. Antes, crear `firmware/secretos.h` con el bloque «SOLO PARA EL EMULADOR» de `secretos.h.ejemplo`.
 
 ```bash
 ./gradlew assembleDebug
@@ -163,7 +163,7 @@ deno task hertzbench run /ruta/al/repo/eva2.yaml     # debe terminar en RESULT: 
 
 ### Firmware
 
-1. Copiar `firmware/secretos.h.ejemplo` como `firmware/secretos.h` y poner la clave y la red. Sin ese archivo se usa la clave de demostración `acuaiot-demo-2026` (la misma de la prueba automática).
+1. Copiar `firmware/secretos.h.ejemplo` como `firmware/secretos.h` y escribir una clave propia de al menos 16 caracteres y la red. **Sin ese archivo el firmware no compila**, y si la clave es la del ejemplo o la de demostración, la placa rechaza todos los comandos. Para Hertzbench, usar el bloque «SOLO PARA EL EMULADOR» del ejemplo.
 2. `SENSOR_SIMULADO 1` usa un nivel simulado (para el emulador); con `0` lee el potenciómetro en el pin 34, como en la EVA1.
 3. Pines: nivel GPIO 34, relé GPIO 26, LED GPIO 27.
 

@@ -1,6 +1,7 @@
 package cl.inacap.acuaiot.seguridad
 
 import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -12,9 +13,17 @@ import javax.crypto.spec.SecretKeySpec
  *
  * Mensajes firmados (con prefijo distinto, así una firma de lectura no sirve como firma de comando):
  *  - Comando, app -> placa:  "CMD;" + contador + ";" + trama
- *  - Lectura, placa -> app:  "LEC;" + trama
+ *  - Lectura, placa -> app:  "LEC;" + desafío + ";" + trama
+ *
+ * El desafío es un número aleatorio que la app inventa para cada consulta: así una lectura vieja,
+ * grabada por alguien en la red, no sirve como respuesta a una consulta nueva (anti-reenvío).
  */
 object Firma {
+    private val azar = SecureRandom()
+
+    /** Desafío nuevo para una consulta de lectura: 16 bytes al azar en hexadecimal (32 caracteres). */
+    fun nuevoDesafio(): String = ByteArray(16).also { azar.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
     const val CLAVE_MIN = 8
 
     fun claveValida(clave: String): Boolean = clave.length in CLAVE_MIN..64 && clave.all { it.code in 33..126 }
@@ -34,5 +43,5 @@ object Firma {
         )
 
     fun mensajeComando(contador: Long, trama: String) = "CMD;$contador;$trama"
-    fun mensajeLectura(trama: String) = "LEC;$trama"
+    fun mensajeLectura(desafio: String, trama: String) = "LEC;$desafio;$trama"
 }

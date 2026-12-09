@@ -316,23 +316,22 @@ object Sesion {
 
     /**
      * Secuencia de la prueba automática de Hertzbench (solo en compilaciones de depuración: ver MainActivity).
-     * Conecta con la placa, inicia sesión (crea la cuenta si no existe) y envía, en orden:
+     * Conecta con la placa, abre una sesión de prueba y envía, en orden:
      * umbral UON=55, BOMBA=1, un comando con la firma alterada (401), un comando repetido (409) y AUTO=1.
+     *
+     * SEGURIDAD: la sesión de prueba vive solo en memoria. NO se crea ninguna cuenta en la base de datos,
+     * así no queda un usuario con contraseña conocida en el teléfono. Y los comandos solo llegan a la placa
+     * si quien abrió la app conoce su clave ([clavePlaca], sin valor por defecto).
      */
-    fun iniciarPruebaAutomatica(url: String, usuario: String, clave: String, clavePlaca: String) {
-        // Primero la conexión (la pantalla del Panel la necesita activa), después el login.
+    fun iniciarPruebaAutomatica(url: String, usuario: String, clavePlaca: String) {
+        val nombre = usuario.trim().lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9._-]{3,20}")) } ?: "demo"
+        // Primero la conexión (la pantalla del Panel la necesita activa), después la sesión.
         iniciarWifi(url, clavePlaca)
         alcance.launch {
             Log.i(TAG_HZB, "prueba automatica: inicio")
-            var r = crearCuenta(usuario, clave.toCharArray())
-            if (r is ResultadoAuth.Rechazo && r.motivo == Motivo.USUARIO_EXISTENTE) {
-                r = iniciarSesion(usuario, clave.toCharArray())
-            }
-            if (r !is ResultadoAuth.Exito) {
-                Log.w(TAG_HZB, "prueba automatica: login fallido $r")
-                return@launch
-            }
-            Log.i(TAG_HZB, "login OK usuario=${r.usuario} rol=${r.rol}")
+            rol = Roles.OPERADOR                 // primero el rol, después el usuario
+            _usuario.value = nombre
+            Log.i(TAG_HZB, "login OK usuario=$nombre rol=${Roles.OPERADOR} (sesion de prueba en memoria, sin cuenta)")
 
             // Espera el primer dato válido de la placa (hasta 120 s: el emulador tarda en partir).
             var espera = 0

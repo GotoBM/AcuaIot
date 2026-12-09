@@ -179,7 +179,9 @@ class PanelHttp(
     // ------------------------------------------------------------ lecturas y contingencia
 
     private fun leer(ahora: Long) {
-        val r = pedir("lectura", emptyList()) ?: return
+        // Desafío nuevo en cada consulta: la placa lo firma junto con el dato (anti-reenvío).
+        val desafio = Firma.nuevoDesafio()
+        val r = pedir("lectura", listOf("r" to desafio)) ?: return
         tProximaLectura = ahora + PERIODO_LECTURA_MS
         val linea = r.cuerpo.trim()
         val corte = linea.lastIndexOf(';')
@@ -189,8 +191,8 @@ class PanelHttp(
         }
         val trama = linea.substring(0, corte)
         val firma = linea.substring(corte + 1)
-        if (!Firma.verificar(claveFirma, Firma.mensajeLectura(trama), firma)) {
-            invalida("lectura RECHAZADA: firma inválida (¿clave distinta a la de la placa?)")
+        if (!Firma.verificar(claveFirma, Firma.mensajeLectura(desafio, trama), firma)) {
+            invalida("lectura RECHAZADA: firma inválida (¿clave distinta o lectura reenviada?)")
             return
         }
         val d = (Protocolo.decodificar(trama) as? Resultado.Valida)?.trama as? Trama.Data

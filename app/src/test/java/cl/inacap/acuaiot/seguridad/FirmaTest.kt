@@ -38,8 +38,17 @@ class FirmaTest {
     fun `una firma de lectura no sirve como firma de comando`() {
         val clave = "clave-de-prueba".toByteArray()
         val trama = "\$DATA,1,50,0,0,70,40,0*00"
-        val deLectura = Firma.hmacHex(clave, Firma.mensajeLectura(trama))
+        val deLectura = Firma.hmacHex(clave, Firma.mensajeLectura("00112233445566778899aabbccddeeff", trama))
         assertFalse(Firma.verificar(clave, Firma.mensajeComando(1, trama), deLectura))
+    }
+
+    @Test
+    fun `una lectura firmada para un desafio no vale para otro`() {
+        val clave = "clave-de-prueba".toByteArray()
+        val trama = "\$DATA,1,50,0,0,70,40,0*00"
+        val f = Firma.hmacHex(clave, Firma.mensajeLectura("aaaaaaaaaaaaaaaa", trama))
+        assertTrue(Firma.verificar(clave, Firma.mensajeLectura("aaaaaaaaaaaaaaaa", trama), f))
+        assertFalse(Firma.verificar(clave, Firma.mensajeLectura("bbbbbbbbbbbbbbbb", trama), f))
     }
 
     @Test

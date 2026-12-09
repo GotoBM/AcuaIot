@@ -102,12 +102,15 @@ class Placa:
             log("[ENLACE] comunicacion restablecida, se sale de FAIL-SAFE")
 
     # ---------------------------------------------------------------- rutas
-    def lectura(self):
+    def lectura(self, r):
+        # Desafío de la app (16-64 hex): se firma junto con el dato, como en firmware.ino.
+        if not (16 <= len(r) <= 64 and all(c in "0123456789abcdefABCDEF" for c in r)):
+            return 400, "falta el desafio r\n"
         with self.lock:
             t = self.trama("DATA,%d,%d,%d,%d,%d,%d,%d" % (
                 self.seq_tx, self.nivel, self.bomba, self.manual, self.uon, self.uoff, self.failsafe))
             self.seq_tx = (self.seq_tx + 1) % 65536
-            return 200, "%s;%s\n" % (t, self.hmac_hex("LEC;" + t))
+            return 200, "%s;%s\n" % (t, self.hmac_hex("LEC;%s;%s" % (r, t)))
 
     def ack(self, http, seq, error=None):
         cuerpo = "ACK,%d,ERR,%s" % (seq, error) if error else "ACK,%d,OK" % seq
@@ -187,7 +190,7 @@ def main():
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path == "/lectura":
-                codigo, cuerpo = placa.lectura()
+                codigo, cuerpo = placa.lectura(q.get("r", [""])[0])
             elif u.path == "/cmd":
                 codigo, cuerpo = placa.cmd(q.get("n", [""])[0], q.get("trama", [""])[0], q.get("sig", [""])[0])
             else:

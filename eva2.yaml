@@ -3,8 +3,12 @@
 #   ./gradlew assembleDebug
 #   deno task hertzbench run <ruta>/eva2.yaml        -> debe terminar en RESULT: PASS
 #
-# Al abrirse con estos extras, la app (solo la versión de depuración) inicia sesión como "demo",
-# se conecta a la placa y envía: UON=55, BOMBA=1, un comando con la firma alterada (401),
+# Antes de correrlo: crear firmware/secretos.h con el bloque "SOLO PARA EL EMULADOR" de
+# secretos.h.ejemplo (CLAVE_PLACA "acuaiot-demo-2026" y PERMITIR_CLAVE_DEMO 1). Esa clave es
+# PÚBLICA: solo sirve en el emulador. Sin secretos.h el firmware no compila (a propósito).
+#
+# Al abrirse con estos extras, la app (solo la versión de depuración) abre una sesión de prueba
+# "demo" en memoria (no crea cuentas), se conecta a la placa y envía: UON=55, BOMBA=1, un comando con la firma alterada (401),
 # un comando repetido (409) y AUTO=1. Las líneas que se revisan abajo salen del serial del ESP32
 # y del log de la app con el tag HZB.
 #
@@ -35,6 +39,7 @@ nodes:
       extras:
         board_url: "http://192.168.4.11/"
         usuario: "demo"
+        clave_placa: "acuaiot-demo-2026"   # clave pública de demostración: solo para el emulador
 
 assertions:
   # La placa arranca y levanta el servidor

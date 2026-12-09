@@ -32,6 +32,8 @@ private class PlacaFalsa(clave: String = CLAVE) : TransporteHttp {
     var ultimoN = 0L
     var seqTx = 0
     var latidos = 0
+    var reenviarGrabada = false
+    private var grabada: RespuestaHttp? = null
     val aceptados = mutableListOf<String>()
     val rechazos = mutableListOf<Int>()
 
@@ -40,8 +42,11 @@ private class PlacaFalsa(clave: String = CLAVE) : TransporteHttp {
         val p = parametros.toMap()
         return when (ruta) {
             "lectura" -> {
+                val r = p["r"] ?: return RespuestaHttp(400, "falta el desafio r\n")
+                // Un atacante en la red grabó una lectura y la reenvía en vez de la real.
+                if (reenviarGrabada) grabada?.let { return it }
                 val t = Protocolo.codificar(Trama.Data(seqTx++, nivel, bomba, manual, uon, uoff, false))
-                RespuestaHttp(200, "$t;${Firma.hmacHex(k, Firma.mensajeLectura(t))}\n")
+                RespuestaHttp(200, "$t;${Firma.hmacHex(k, Firma.mensajeLectura(r, t))}\n").also { grabada = it }
             }
             "cmd" -> cmd(p["n"] ?: "", p["trama"] ?: "", p["sig"] ?: "")
             else -> RespuestaHttp(404, "no existe\n")
@@ -136,6 +141,33 @@ class PanelHttpTest {
         assertEquals(null, e.data)
         assertTrue(e.tramasInvalidas >= 3)
         assertTrue(b.trafico.any { "firma inválida" in it })
+    }
+
+    @Test
+    fun `una lectura vieja reenviada por un tercero se rechaza`() {
+        val b = Banco()
+        b.placa.nivel = 70
+        b.panel.tick()                       // lectura real de 70 % (el atacante la graba)
+        b.placa.reenviarGrabada = true       // desde ahora responde siempre esa lectura vieja
+        b.placa.nivel = 5                    // mientras, el estanque se vacía
+        b.avanzar(3_000)
+        assertEquals(1, b.panel.estado().dataRecibidas)
+        assertTrue(b.panel.estado().tramasInvalidas >= 3)
+        assertTrue(b.trafico.any { "lectura reenviada" in it })
+    }
+
+    @Test
+    fun `cada consulta de lectura lleva un desafio nuevo de 32 hex`() {
+        val desafios = mutableListOf<String>()
+        val panel = PanelHttp(
+            { 0L },
+            { _, params -> desafios += params.toMap().getValue("r"); throw IOException("sin red") },
+            CLAVE.toByteArray(), seqInicial = 1,
+        )
+        panel.tick()
+        assertEquals(32, desafios.single().length)
+        assertTrue(desafios.single().all { it in "0123456789abcdef" })
+        assertTrue(Firma.nuevoDesafio() != Firma.nuevoDesafio())
     }
 
     @Test

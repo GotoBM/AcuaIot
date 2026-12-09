@@ -14,10 +14,12 @@
  * Cambios respecto de la EVA1:
  *  - Arduino Uno + SoftwareSerial (HC-12)  ->  ESP32 + Wi-Fi + WebServer.
  *  - Las tramas son las mismas ($CUERPO*CS, checksum XOR), pero viajan por HTTP:
- *      GET /lectura                       -> "$DATA,seq,nivel,bomba,modo,uon,uoff,fs*CS;firma"
+ *      GET /lectura?r=<desafío>           -> "$DATA,seq,nivel,bomba,modo,uon,uoff,fs*CS;firma"
  *      GET /cmd?n=<n>&trama=<$CMD...>&sig=<firma>  -> "$ACK,seq,OK*CS" o "$ACK,seq,ERR,Exx*CS"
  *  - AUTENTICACIÓN: cada comando lleva una firma HMAC-SHA256 de "CMD;n;trama" con una clave
- *    compartida. Firma inválida -> 401 (E06). Las lecturas también van firmadas ("LEC;trama").
+ *    compartida. Firma inválida -> 401 (E06). Las lecturas también van firmadas
+ *    ("LEC;r;trama"), con el desafío aleatorio r de la app: una lectura vieja no se puede reenviar.
+ *  - La clave va en secretos.h (obligatorio). Si es pública o corta, la placa rechaza todo comando.
  *  - ANTI-REPETICIÓN: n es un contador que solo puede crecer. n repetido o menor -> 409 (E04).
  *    (En la EVA1 solo se rechazaba un seq igual al anterior.)
  *  - El latido HB también llega firmado por /cmd y es lo que mantiene fuera del fail-safe.
@@ -40,13 +42,20 @@
 #endif
 
 // ---------------- Secretos ----------------
-// La clave real va en secretos.h (no se sube: está en .gitignore). Copia secretos.h.ejemplo.
-// Sin ese archivo se usa una clave de demostración, la misma que la app usa en la prueba automática.
+// La clave va en secretos.h (no se sube: está en .gitignore). Copia secretos.h.ejemplo y cámbiala.
+// SEGURIDAD: no hay clave por defecto. Una clave escrita en el repositorio es pública y cualquiera
+// en la red podría firmar comandos; por eso, sin secretos.h el firmware no compila.
 #if __has_include("secretos.h")
 #include "secretos.h"
+#else
+#error "Falta firmware/secretos.h: copia secretos.h.ejemplo como secretos.h y escribe una clave propia."
 #endif
 #ifndef CLAVE_PLACA
-#define CLAVE_PLACA "acuaiot-demo-2026"
+#error "secretos.h debe definir CLAVE_PLACA"
+#endif
+// Solo para el emulador: permite la clave de demostración pública (ver secretos.h.ejemplo).
+#ifndef PERMITIR_CLAVE_DEMO
+#define PERMITIR_CLAVE_DEMO 0
 #endif
 #ifndef WIFI_SSID
 #define WIFI_SSID "Espressif"   // Hertzbench fija el SSID y el canal
@@ -209,18 +218,50 @@ void marcarRxValido() {
 // =====================================================================
 // Rutas HTTP
 // =====================================================================
+// Desafío de la app para /lectura: 16 a 64 caracteres hexadecimales.
+bool desafioValido(const String &r) {
+  if (r.length() < 16 || r.length() > 64) return false;
+  for (size_t i = 0; i < r.length(); i++) if (hexVal(r[i]) < 0) return false;
+  return true;
+}
+
+// La lectura se firma junto con el desafío (r) que la app eligió al azar para ESTA consulta:
+// una lectura vieja grabada por un tercero no sirve como respuesta a otra consulta (anti-reenvío).
 void handleLectura() {
+  String r = server.arg("r");
+  if (!desafioValido(r)) {
+    server.send(400, "text/plain", "falta el desafio r\n");
+    return;
+  }
   char b[56];
   snprintf(b, sizeof(b), "DATA,%u,%u,%d,%d,%u,%u,%d",
            seqTx++, nivel, bomba ? 1 : 0, manual ? 1 : 0, umbralOn, umbralOff, failsafe ? 1 : 0);
   String t = armarTrama(b);
-  server.send(200, "text/plain", t + ";" + hmacHex("LEC;" + t) + "\n");
+  server.send(200, "text/plain", t + ";" + hmacHex("LEC;" + r + ";" + t) + "\n");
 }
+
+// Claves publicadas en el repositorio: nunca protegen nada.
+bool claveSegura() {
+  const char* k = CLAVE_PLACA;
+  if (strlen(k) < 16) return false;
+  if (strcmp(k, "cambia-esta-clave-larga") == 0) return false;
+  if (strcmp(k, "acuaiot-demo-2026") == 0) return PERMITIR_CLAVE_DEMO;
+  return true;
+}
+bool claveOk = false;
 
 void handleCmd() {
   String trama = server.arg("trama");
   String sN = server.arg("n");
   String sig = server.arg("sig");
+
+  // MEDIDA 0: con una clave pública o corta la placa no acepta ningún comando
+  // (el control automático sigue funcionando: estado seguro).
+  if (!claveOk) {
+    Serial.println("seguridad RECHAZADO clave de placa insegura: cambia CLAVE_PLACA en secretos.h");
+    responderAck(401, seqDe(trama), "E06");
+    return;
+  }
 
   // MEDIDA 2 (nueva): autenticación del emisor con HMAC-SHA256.
   if (!igualSeguro(sig, hmacHex("CMD;" + sN + ";" + trama))) {
@@ -376,6 +417,14 @@ void setup() {
   digitalWrite(PIN_RELE, LOW);   // arranque en estado seguro: bomba apagada
   digitalWrite(PIN_LED, LOW);
   tUltimoRx = millis();          // periodo de gracia inicial
+
+  claveOk = claveSegura();
+  if (!claveOk) {
+    Serial.println("[SEGURIDAD] CLAVE_PLACA es publica o corta: se rechazaran todos los comandos.");
+    Serial.println("[SEGURIDAD] Escribe una clave propia de al menos 16 caracteres en secretos.h.");
+  } else if (PERMITIR_CLAVE_DEMO && strcmp(CLAVE_PLACA, "acuaiot-demo-2026") == 0) {
+    Serial.println("[SEGURIDAD] AVISO: clave de demostracion (solo para el emulador, nunca en una placa real).");
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS, WIFI_CANAL);
